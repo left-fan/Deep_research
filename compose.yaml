@@ -1,0 +1,116 @@
+# Development preview. Run from the repository root with Docker Compose 2.23.1+.
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: research
+      POSTGRES_USER: research
+      POSTGRES_PASSWORD: local-preview
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "research", "-d", "research"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  milvus:
+    image: milvusdb/milvus:v2.6.4
+    command: ["milvus", "run", "standalone"]
+    security_opt:
+      - seccomp:unconfined
+    environment:
+      DEPLOY_MODE: STANDALONE
+      ETCD_USE_EMBED: "true"
+      ETCD_CONFIG_PATH: /milvus/configs/embedEtcd.yaml
+      ETCD_DATA_DIR: /var/lib/milvus/etcd
+      COMMON_STORAGETYPE: local
+    configs:
+      - source: embedded-etcd
+        target: /milvus/configs/embedEtcd.yaml
+    volumes:
+      - milvus-data:/var/lib/milvus
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9091/healthz"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 30
+
+  backend:
+    image: python:3.11-bookworm
+    working_dir: /project
+    command:
+      - sh
+      - -ec
+      - |
+        python -m pip install --disable-pip-version-check -r requirements.txt
+        exec python -m uvicorn app_main:app --app-dir app --host 0.0.0.0 --port 8000 --reload --reload-dir app
+    environment:
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      MODEL: qwen-plus
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      ENABLE_MEMORY: "true"
+      SHORT_TERM_BACKEND: postgres
+      LONG_TERM_BACKEND: postgres
+      CHECKPOINTER_BACKEND: postgres
+      POSTGRES_DSN: postgresql://research:local-preview@postgres:5432/research
+      ENABLE_MILVUS: "true"
+      MILVUS_HOST: milvus
+      MILVUS_PORT: "19530"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./app:/project/app:ro
+      - ./config.json:/project/config.json:ro
+      - ./requirements.txt:/project/requirements.txt:ro
+      - app-data:/project/app/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      start_period: 10m
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # Vite shares this network namespace so its existing localhost:8000 proxy works.
+    ports:
+      - "127.0.0.1:5173:5173"
+
+  frontend:
+    image: node:24-bookworm-slim
+    network_mode: service:backend
+    working_dir: /project/front
+    command: ["sh", "-ec", "npm ci --no-audit --no-fund && exec npm run dev -- --strictPort"]
+    environment:
+      __VITE_ADDITIONAL_SERVER_ALLOWED_HOSTS: ${CODESPACE_NAME:-localhost}-5173.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN:-app.github.dev}
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
+    volumes:
+      - ./front/agent_front:/project/front
+      - frontend-modules:/project/front/node_modules
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5173/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      start_period: 5m
+      retries: 12
+
+configs:
+  embedded-etcd:
+    content: |
+      listen-client-urls: http://127.0.0.1:2379
+      advertise-client-urls: http://127.0.0.1:2379
+      quota-backend-bytes: 4294967296
+      auto-compaction-mode: revision
+      auto-compaction-retention: "1000"
+
+volumes:
+  postgres-data:
+  milvus-data:
+  app-data:
+  frontend-modules:
