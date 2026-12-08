@@ -9,7 +9,8 @@ from functools import partial
 from langchain_core.messages import HumanMessage
 
 from .state import ResearchState
-from .tools import bocha_web_search_records, search_knowledge_base_records
+from .tools import search_knowledge_base_records
+from .web_search import web_search_records
 
 
 logger = logging.getLogger("mult_agents")
@@ -1038,7 +1039,7 @@ def web_search_node(state: ResearchState, agent, agent_name: str) -> ResearchSta
         query_text = str(item.get("query", ""))
         logger.info("[web_search_node] 执行第 %s/%s 个查询 | query=%s | section_id=%s", query_index, len(queries), query_text, item.get("section_id"))
         # 优化点：减少单词请求返回的数量，从 count=6 降至 count=4，大幅减少无用 Token 消耗
-        records = bocha_web_search_records(query_text, count=4)
+        records = web_search_records(query_text, count=4)
         logger.info("[web_search_node] 查询 %s 返回 | 记录数=%s", query_index, len(records))
         records = _assign_source_ids(records, f"{prefix}_{query_index}")
         for record in records:

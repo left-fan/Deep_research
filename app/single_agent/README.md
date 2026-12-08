@@ -56,9 +56,10 @@ from langchain_community.chat_models import ChatTongyi
 from app.mult_agents.config import AppConfig
 from app.mult_agents.rag.core import RAGConfig
 from app.mult_agents.tools import (
-    bocha_web_search_records, init_rag_system,
+    init_rag_system,
     search_knowledge_base_records,
 )
+from app.mult_agents.web_search import web_search_records
 from app.single_agent import SingleAgentRunner, TongyiModel
 
 config = AppConfig.from_file()
@@ -75,7 +76,7 @@ client = ChatTongyi(
 )
 runner = SingleAgentRunner(
     TongyiModel(client),
-    lambda query, limit: bocha_web_search_records(query, count=limit),
+    web_search_records,
     lambda query, limit: search_knowledge_base_records(query, limit=limit),
     call_guard=budget_guard,  # 由实验模块实现；不是本模块提供的人民币账本
 )
